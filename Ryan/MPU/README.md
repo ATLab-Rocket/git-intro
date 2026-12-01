@@ -1,218 +1,255 @@
-# STM32 SPI Flash Practice
+# STM32 USB CDC 與 SPI Flash 整合實驗
 
-使用 STM32F407VET6 透過 SPI（Serial Peripheral Interface）與外部 Winbond W25Q128JV NOR Flash 進行通訊，練習 Flash 的識別、狀態讀取、寫入控制及記憶體讀寫。
+## 專案簡介
 
-## 1. Hardware / Equipment
+本專案使用 STM32F407VET6，實作原生 USB CDC 通訊與外部 SPI Flash 記憶體的整合。
 
-| 設備                      | 型號                    | 用途         |
-| ----------------------- | --------------------- | ---------- |
-| Microcontroller         | STM32F407VET6         | SPI Master |
-| SPI NOR Flash           | Winbond W25Q128JV     | 外部資料儲存     |
-| Debugger / Programmer   | ST-Link      | 程式燒錄與除錯    |
-| Development Environment | STM32CubeIDE / CubeMX | 程式開發與周邊設定  |
-LCD螢幕 | ST7735 SPI TFT LCD | 
+STM32 作為 USB CDC 裝置（Virtual COM Port），讓電腦不需要透過額外的 USB-to-UART 模組，即可直接與微控制器交換資料。
 
-![image](./TFTandSTM32.jpg)
+將電腦傳送的資料寫入 SPI Flash，再從 Flash 讀取資料並回傳至電腦，以驗證資料傳輸與儲存功能。
 
-### Flash Specifications
+## 硬體設備
 
-- Capacity：128 Mbit（16 MiB）
-- Interface：SPI
-- Operating Voltage：2.7–3.6 V
-- Page Size：256 bytes
-- Sector Size：4 KB
-- Address Range：`0x000000` ～ `0xFFFFFF`
+| 元件 | 型號 |
+|---|---|
+| 微控制器 | STM32F407VET6 |
+| SPI Flash | Winbond W25Q128JV（16 MiB） |
+| 燒錄器 | ST-LINK V2 |
+| 外部晶振 | 8 MHz |
 
-## 2. Wiring / SPI Connection
+### 腳位配置
 
-STM32 作為 SPI Master，W25Q128JV 作為 SPI Slave。
+| 介面 | 訊號 | STM32 腳位 |
+|---|---|---|
+| SPI1 | CS | PA4 |
+| SPI1 | SCK | PA5 |
+| SPI1 | MISO | PA6 |
+| SPI1 | MOSI | PA7 |
+| USB_OTG_FS | DM | PA11 |
+| USB_OTG_FS | DP | PA12 |
 
-以下為 STM32F407 常見的 SPI1 腳位配置，實際接線需與 CubeMX 設定核對。
+## 開發環境
 
-| Flash Pin | STM32 Pin | 功能                      |
-| --------- | -------------- | ----------------------- |
-| VCC       | 3.3V           | 電源                      |
-| GND       | GND            | 共地                      |
-| CS        | PA4            | Chip Select（Active Low） |
-| CLK / SLK | PA5            | SPI Clock（SCK）          |
-| DO / D0   | PA6            | MISO（Flash → STM32）     |
-| DI / D1   | PA7            | MOSI（STM32 → Flash）     |
+- STM32CubeIDE
+- STM32CubeMX
+- STM32 HAL Library
+- STM32 USB Device CDC Middleware
+- VS Code Serial Monitor（Microsoft）
 
-注意事項：
+## 已實作功能
 
-- Flash 使用 3.3V，不可直接接入 5V。
-- CS 拉低時選取 Flash，拉高時結束交易。
-- SPI Master 負責產生 Clock。
-- 若模組還有 WP、HOLD 等腳位，需依模組設計正確處理。
+- 原生 USB CDC 通訊
+- Virtual COM Port 虛擬序列埠
+- USB 資料接收與傳送
+- SPI Flash 狀態暫存器讀取
+- Flash Write Enable 與 BUSY 狀態檢查
+- 4 KB Sector Erase
+- Flash 資料寫入與讀取
+- 基於中斷與 Callback 的 USB 通訊
+- 有限狀態機（FSM）管理通訊流程
 
-## 3. SPI Communication
-
-SPI 使用同步全雙工通訊。
-
-每產生一個 Clock，MOSI 和 MISO 都會同步傳輸一個 bit。
-
-本專案主要使用 STM32 HAL Library：
-
-```c
-HAL_SPI_Transmit();
-HAL_SPI_Receive();
-HAL_SPI_TransmitReceive();
-```
-
-例如：
-
-```c
-HAL_SPI_Transmit(&hspi1, &command, 1, 1000);
-HAL_SPI_Receive(&hspi1, data, 3, 1000);
-```
-
-傳送指令後，Flash 會依照指令回傳對應資料。
-
-在 Master 全雙工模式下，接收資料仍然需要產生 Clock。
-
-## 4. Implemented Features / Learning Progress
-
-### 4.1 Read JEDEC ID — `0x9F`
-
-透過 SPI 讀取 Flash 的 JEDEC ID，以確認裝置識別資訊。
-
-預期結果：
-
-| Byte | Value  | Meaning              |
-| ---- | ------ | -------------------- |
-| 0    | `0xEF` | Manufacturer：Winbond |
-| 1    | `0x40` | Memory Type          |
-| 2    | `0x18` | Capacity：128 Mbit    |
-
-### 4.2 Read Status Register-1 — `0x05`
-
-讀取 Flash 狀態暫存器。
-
-主要檢查：
-
-| Bit | Name | Description        |
-| --- | ---- | ------------------ |
-| 0   | BUSY | Flash 是否正在執行內部操作   |
-| 1   | WEL  | Write Enable Latch |
-
-使用 Bitwise Operations 解析：
-
-```c
-uint8_t busy = status_reg & 0x01;
-uint8_t wel  = (status_reg >> 1) & 0x01;
-```
-
-### 4.3 Toggle Write Enable Latch
-
-透過以下指令控制 WEL：
-
-| Command | Instruction   | Function |
-| ------- | ------------- | -------- |
-| `0x06`  | Write Enable  | WEL = 1  |
-| `0x04`  | Write Disable | WEL = 0  |
-
-測試流程：
-
-1. Read Status Register
-2. Write Enable
-3. Read Status Register，檢查 WEL = 1
-4. Write Disable
-5. Read Status Register，檢查 WEL = 0
-
-### 4.4 Read Data — `0x03`
-
-從指定的 24-bit Address 讀取 Flash 資料。
-
-SPI 傳輸格式：
+## 系統架構
 
 ```text
-[0x03] [A23:A16] [A15:A8] [A7:A0] [Data...]
+PC / Serial Monitor
+        |
+        | USB CDC
+        v
+CDC_Receive_FS()
+        |
+        | RX Buffer + State
+        v
+USB_FlashTask()
+        |
+        +--> Sector Erase
+        +--> Write Data
+        +--> Read Data
+        |
+        v
+CDC_Transmit_FS()
+        |
+        | USB CDC
+        v
+PC / Serial Monitor
 ```
 
-例如從 `0x000100` 開始讀取：
+USB Callback 負責接收資料及管理傳輸狀態，Flash 的擦除、寫入與讀取則由主迴圈（Main Loop）執行，避免耗時的 Flash 操作阻塞 USB 中斷處理程序。
+
+### Module 分工
+
+| 檔案 | 職責 |
+|---|---|
+| `usbd_cdc_if.c` | USB 資料接收、傳送與狀態管理 |
+| `main.c` | Flash 操作與應用程式流程 |
+| `board_pins.h` | 硬體腳位定義 |
+| `tft.c / tft.h` | TFT 顯示器驅動（本次暫停使用） |
+
+### 通訊狀態機（FSM）
+
+```text
+IDLE (0)
+   |
+   | 收到 USB 資料
+   v
+RECEIVED (1)
+   |
+   | Flash 擦除、寫入、讀取
+   v
+TRANSMITTING (2)
+   |
+   | USB 傳輸完成
+   v
+IDLE (0)
+```
+
+使用獨立的 RX Buffer 與 TX Buffer，避免資料在處理或非同步傳輸期間被覆寫。
+
+透過 `volatile` 修飾共用狀態變數，避免編譯器最佳化時省略必要的讀寫操作；並使用 `extern` 讓不同程式檔案存取共用變數。
+
+## USB 設定
+
+| 參數 | 設定值 |
+|---|---|
+| Peripheral | USB_OTG_FS |
+| Mode | Device Only |
+| Device Class | CDC |
+| USB Clock | 48 MHz |
+| USB Signaling Rate | 12 Mbit/s |
+| VBUS Sensing | Disabled |
+| SOF | Disabled |
+| SYSCLK | 16 MHz（HSI） |
+| PLL Source | HSE |
+| PLLM | 8 |
+| PLLN | 192 |
+| PLLP | 2 |
+| PLLQ | 4 |
+
+USB 所需的 48 MHz Clock 由外部 8 MHz 晶振經過 PLL 產生。
+
+```text
+HSE = 8 MHz
+
+PLL VCO = (8 / 8) × 192 = 192 MHz
+
+USB Clock = 192 / 4 = 48 MHz
+```
+
+## SPI Flash 設定
+
+| 參數 | 設定值 |
+|---|---|
+| Peripheral | SPI1 |
+| Mode | Master |
+| SPI Mode | Mode 0 |
+| Data Size | 8-bit |
+| First Bit | MSB First |
+| Prescaler | 64 |
+| SPI Clock | 250 kHz |
+| JEDEC ID | EF 40 18 |
+
+### Flash 指令
+
+| Opcode | 功能 |
+|---|---|
+| `0x9F` | 讀取 JEDEC ID |
+| `0x05` | 讀取 Status Register |
+| `0x06` | Write Enable |
+| `0x04` | Write Disable |
+| `0x03` | 讀取資料 |
+| `0x02` | Page Program |
+| `0x20` | Sector Erase |
+
+### Status Register
+
+| Bit | 名稱 | 功能 |
+|---|---|---|
+| 0 | BUSY | 判斷 Flash 是否正在執行操作 |
+| 1 | WEL | 判斷是否已啟用寫入 |
+
+### Flash 函式
+
+| 函式 | 功能 |
+|---|---|
+| `readFlashStatus()` | 讀取 Flash 狀態暫存器 |
+| `waitFlashReady()` | 等待 Flash 結束忙碌狀態 |
+| `readMemory()` | 從指定地址讀取 4 bytes |
+| `writeMemory()` | 向指定地址寫入 1 byte |
+| `eraseSector()` | 擦除 4 KB Sector |
+| `USB_FlashTask()` | 處理 USB 資料與 Flash 操作流程 |
+
+### Flash 資料處理流程
+
+1. 接收電腦傳送的資料。
+2. 擦除指定的 Flash Sector。
+3. 逐 byte 寫入接收到的資料。
+4. 每次讀取 4 bytes，直到取得完整資料。
+5. 將 Flash 實際讀出的資料透過 USB 回傳。
+
+NOR Flash 的寫入操作只能將 bit 從 1 改為 0，因此重新寫入任意資料前，需要先執行擦除操作。
+
+## 使用方式
+
+1. 使用 STM32CubeIDE 編譯專案。
+2. 透過 ST-LINK 將程式燒錄至 STM32。
+3. 將開發板的 USB 接口連接至電腦。
+4. 開啟 VS Code Serial Monitor。
+5. 選擇 STM32 對應的 COM Port。
+6. 將 Baud Rate 設定為 115200。
+7. 傳送一段短字串。
+8. 等待 STM32 回傳從 Flash 讀出的資料。
+
+注意：本專案使用原生 USB CDC，而非實體 UART，因此 Baud Rate 設定不會決定實際的 USB 傳輸速率。
+
+## 實驗結果
+
+測試日期：2026/12/01
+
+```text
+---- Opened the serial port COM5 ----
+---- Sent utf8 encoded message: "test" ----
+test
+---- Sent utf8 encoded message: "hello" ----
+hello
+---- Sent utf8 encoded message: "stm32@home" ----
+stm32@home
+```
+
+### 里程碑
+
+- [x] M1：建立 USB CDC Virtual COM Port
+- [x] M2：實現 PC → STM32 → PC Echo
+- [x] M3：實現 PC → STM32 → Flash Write → Flash Read → PC
+
+三筆不同內容與長度的測試資料均成功寫入 Flash、讀取並回傳至電腦。
+
+## 目前限制
+
+- 單次接收上限為 64 bytes。
+- 一次只處理一個 USB 接收區塊。
+- 電腦必須等待回傳後再傳送下一筆資料。
+- 尚未實作長資料的封包重組與通訊協定。
+- 尚未實作 USB 斷線恢復及傳輸重試機制。
+- Flash 操作目前集中於 `main.c`，尚未封裝為獨立 Library。
+- TFT 與 Keypad 功能暫時停用，原始程式碼仍保留。
+- 尚未獨立驗證斷電後的資料保存功能。
+
+### Flash 儲存區域
 
 ```c
-uint8_t command[4] = {
-    0x03, 0x00, 0x01, 0x00
-};
+#define FLASH_TEST_ADDR 0x124000U
 ```
 
-Flash 會依序回傳指定位置的資料，並自動遞增讀取位址。
+本實驗使用固定的 Flash 測試地址。
 
-### 4.5 Page Program — `0x02`
+**注意：每次處理接收資料時，都會擦除 `0x124000` 至 `0x124FFF` 的完整 4 KB Sector，請勿在此區域儲存重要資料。**
 
-將資料寫入指定 Flash 位址。
+## 後續改進方向
 
-基本流程：
-
-1. 確認目標區域已擦除。
-2. Write Enable（`0x06`）。
-3. Page Program（`0x02`）。
-4. 等待 BUSY = 0。
-5. Read Data（`0x03`）驗證寫入結果。
-
-寫入格式：
-
-```text
-[0x02] [A23:A16] [A15:A8] [A7:A0] [Data...]
-```
-
-注意：
-
-- 單次 Page Program 不可跨越 256-byte Page 邊界。
-- NOR Flash 寫入通常只能將 bit 從 1 改成 0。
-- 恢復成 1 需要先進行 Erase。
-
-## 5. Overall Program Flow
-
-```text
-STM32 Startup
-      |
-      v
-HAL Initialization
-      |
-      v
-GPIO / SPI Initialization
-      |
-      v
-CS = LOW
-      |
-      v
-Send SPI Command
-      |
-      v
-Transmit / Receive Data
-      |
-      v
-CS = HIGH
-      |
-      v
-Check HAL Status
-      |
-      v
-Process / Verify Result
-```
-
-Flash Write Flow：
-
-```text
-Check Target Address
-         |
-         v
-Erase Sector (if required)
-         |
-         v
-Write Enable (0x06)
-         |
-         v
-Page Program (0x02)
-         |
-         v
-Wait Until BUSY = 0
-         |
-         v
-Read Back (0x03)
-         |
-         v
-Compare Written / Read Data
-```
+- [ ] 將 SPI Flash 操作封裝為獨立 Driver。
+- [ ] 建立獨立的 Read、Write、Erase 指令。
+- [ ] 驗證斷電後的資料保存功能。
+- [ ] 使用 Enum 管理 USB 通訊狀態。
+- [ ] 改善 Buffer 管理與錯誤處理。
+- [ ] 建立完整的 USB 資料傳輸協定。
+- [ ] 恢復 TFT 與 Keypad 功能。
+- [ ] 整合感測器資料擷取、Flash 儲存與 USB 資料下載。

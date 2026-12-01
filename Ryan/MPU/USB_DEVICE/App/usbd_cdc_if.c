@@ -22,7 +22,7 @@
 #include "usbd_cdc_if.h"
 
 /* USER CODE BEGIN INCLUDE */
-
+#include <string.h>
 /* USER CODE END INCLUDE */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -109,6 +109,13 @@ uint8_t UserTxBufferFS[APP_TX_DATA_SIZE];
 extern USBD_HandleTypeDef hUsbDeviceFS;
 
 /* USER CODE BEGIN EXPORTED_VARIABLES */
+uint8_t usbRxData[64];
+uint32_t usbRxLen = 0;
+
+// 0: Idle
+// 1: Received
+// 2: Transmitting
+volatile uint8_t usbState = 0;
 
 /* USER CODE END EXPORTED_VARIABLES */
 
@@ -261,9 +268,19 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
 static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 {
   /* USER CODE BEGIN 6 */
-  USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
+
+  if (usbState == 0 && *Len > 0 && *Len <= 64)
+  {
+    memcpy(usbRxData, Buf, *Len);
+    usbRxLen = *Len;
+    usbState = 1;
+  }
+
+  USBD_CDC_SetRxBuffer(&hUsbDeviceFS, Buf);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);
-  return (USBD_OK);
+
+  return USBD_OK;
+
   /* USER CODE END 6 */
 }
 
@@ -286,6 +303,8 @@ uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len)
   if (hcdc->TxState != 0){
     return USBD_BUSY;
   }
+  if (hcdc == NULL)
+      return USBD_FAIL;
   USBD_CDC_SetTxBuffer(&hUsbDeviceFS, Buf, Len);
   result = USBD_CDC_TransmitPacket(&hUsbDeviceFS);
   /* USER CODE END 7 */
@@ -308,6 +327,8 @@ static int8_t CDC_TransmitCplt_FS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 {
   uint8_t result = USBD_OK;
   /* USER CODE BEGIN 13 */
+  usbState = 0;
+
   UNUSED(Buf);
   UNUSED(Len);
   UNUSED(epnum);

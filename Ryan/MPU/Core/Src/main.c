@@ -24,6 +24,8 @@
 /* USER CODE BEGIN Includes */
 #include "board_pins.h"
 #include "tft.h"
+#include "usbd_cdc_if.h"
+#include <string.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -67,6 +69,15 @@ I2C_HandleTypeDef hi2c1;
 SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN PV */
+// usb
+extern uint8_t usbRxData[64];
+extern uint32_t usbRxLen;
+extern volatile uint8_t usbState;
+
+static uint8_t usbTxData[64];
+
+#define FLASH_TEST_ADDR 0x124000U
+
 // P1 (PA9) is unused; the measured row-column contacts suffice.
 // 0-based keypad pins: P5/P4/P3/P2 = rows; P8/P7/P6 = columns.
 static GPIO_TypeDef *const keypadRowPorts[KEY_ROW_COUNT] = {
@@ -302,6 +313,95 @@ static HAL_StatusTypeDef writeMemory(FlashInfo* flash, uint32_t address, uint8_t
 	return waitFlashReady(flash, 1000);
 }
 
+static HAL_StatusTypeDef eraseSector(
+    FlashInfo *flash, uint32_t address)
+{
+    HAL_StatusTypeDef status;
+
+    status = waitFlashReady(flash, 1000);
+    if (status != HAL_OK) return status;
+
+    // Write Enable
+    uint8_t enable = 0x06;
+
+    SEL_FLASH();
+    status = HAL_SPI_Transmit(&hspi1, &enable, 1, 1000);
+    UNSEL_FLASH();
+
+    if (status != HAL_OK) return status;
+
+    status = readFlashStatus(flash);
+    if (status != HAL_OK) return status;
+    if (!(flash->status & 0x02)) return HAL_ERROR;
+
+    // Sector Erase (4 KB)
+    uint8_t cmd[4] = {
+        0x20,
+        (uint8_t)(address >> 16),
+        (uint8_t)(address >> 8),
+        (uint8_t)address
+    };
+
+    SEL_FLASH();
+    status = HAL_SPI_Transmit(&hspi1, cmd, 4, 1000);
+    UNSEL_FLASH();
+
+    if (status != HAL_OK) return status;
+
+    return waitFlashReady(flash, 1000);
+}
+
+static void USB_FlashTask(void)
+{
+    if (usbState != 1)
+        return;
+
+    FlashInfo flash = {0};
+    uint32_t len = usbRxLen;
+
+    // 1. Erase
+    if (eraseSector(&flash, FLASH_TEST_ADDR) != HAL_OK)
+        goto fail;
+
+    // 2. Write
+    for (uint32_t i = 0; i < len; i++)
+    {
+        if (writeMemory(&flash,
+                        FLASH_TEST_ADDR + i,
+                        usbRxData[i]) != HAL_OK)
+            goto fail;
+    }
+
+    // 3. Read
+    for (uint32_t i = 0; i < len; i += 4)
+    {
+        if (readMemory(&flash,
+                       FLASH_TEST_ADDR + i) != HAL_OK)
+            goto fail;
+
+        uint32_t count = len - i;
+        if (count > 4)
+            count = 4;
+
+        memcpy(&usbTxData[i], flash.data, count);
+    }
+
+    // 4. Transmit actual Flash data
+    usbState = 2;
+
+    if (CDC_Transmit_FS(usbTxData, len) != USBD_OK)
+        usbState = 0;
+
+    return;
+
+fail:
+    memcpy(usbTxData, "FLASH ERROR\r\n", 13);
+    usbState = 2;
+
+    if (CDC_Transmit_FS(usbTxData, 13) != USBD_OK)
+        usbState = 0;
+}
+
 /* USER CODE END 0 */
 
 /**
@@ -340,13 +440,14 @@ int main(void)
   /* Deselect both devices on the shared SPI bus before TFT initialization. */
   UNSEL_FLASH();
   HAL_GPIO_WritePin(TFT_CS_GPIO_Port, TFT_CS_Pin, GPIO_PIN_SET);
-  Display_Check(TFT_Init(&hspi1));
-
-  /* Existing startup Flash demo, followed by keypad mode. */
-  Flash_RunDemo();
-  Keypad_Init();
-  Display_Check(TFT_Clear());
-  App_ShowKeypad('\0');
+//  Display_Check(TFT_Init(&hspi1));
+//
+//  /* Existing startup Flash demo, followed by keypad mode. */
+//  Flash_RunDemo();
+//  Keypad_Init();
+//  Display_Check(TFT_Clear());
+//  App_ShowKeypad('\0');
+  
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -356,14 +457,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    char key = Keypad_ReadDebounced();
-    static char lastDisplayed = '\0';
-    if (key != lastDisplayed)
-    {
-      App_ShowKeypad(key);
-      lastDisplayed = key;
-    }
-    HAL_Delay(5);
+	  USB_FlashTask();
   }
   /* USER CODE END 3 */
 }

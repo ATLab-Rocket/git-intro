@@ -21,8 +21,8 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <stdio.h>
 #include "board_pins.h"
+#include "tft.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -49,83 +49,23 @@ typedef struct
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define TFT_BLACK  0x0000
-#define TFT_WHITE  0xFFFF
-#define TFT_CYAN   0x07FF
-#define TFT_GREEN  0x07E0
-#define TFT_YELLOW 0xFFE0
-#define TFT_GRAY   0x8410
-
-#define KEY_ROW_COUNT 4
-#define KEY_COL_COUNT 3
-#define KEY_DEBOUNCE_MS 30
+#define KEY_ROW_COUNT    4U
+#define KEY_COL_COUNT    3U
+#define KEY_DEBOUNCE_MS  30U
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
 /* USER CODE BEGIN PM */
-#define SEL_TFT()   HAL_GPIO_WritePin(TFT_CS_GPIO_Port, TFT_CS_Pin, GPIO_PIN_RESET)
-#define UNSEL_TFT()   HAL_GPIO_WritePin(TFT_CS_GPIO_Port, TFT_CS_Pin, GPIO_PIN_SET)
-
-
 #define SEL_FLASH()   HAL_GPIO_WritePin(FLASH_CS_GPIO_Port, FLASH_CS_Pin, GPIO_PIN_RESET)
 #define UNSEL_FLASH()   HAL_GPIO_WritePin(FLASH_CS_GPIO_Port, FLASH_CS_Pin, GPIO_PIN_SET)
 /* USER CODE END PM */
 
 /* Private variables ---------------------------------------------------------*/
+I2C_HandleTypeDef hi2c1;
+
 SPI_HandleTypeDef hspi1;
 
 /* USER CODE BEGIN PV */
-// 5x7 字型，索引依照下面 chars 的順序
-static const char chars[] =
-    " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:/.-#";
-
-static const uint8_t font[][5] = {
-    {0,0,0,0,0},          // space
-    {0x7E,0x11,0x11,0x11,0x7E}, // A
-    {0x7F,0x49,0x49,0x49,0x36}, // B
-    {0x3E,0x41,0x41,0x41,0x22}, // C
-    {0x7F,0x41,0x41,0x22,0x1C}, // D
-    {0x7F,0x49,0x49,0x49,0x41}, // E
-    {0x7F,0x09,0x09,0x09,0x01}, // F
-    {0x3E,0x41,0x49,0x49,0x7A}, // G
-    {0x7F,0x08,0x08,0x08,0x7F}, // H
-    {0x41,0x41,0x7F,0x41,0x41}, // I
-    {0x20,0x40,0x41,0x3F,0x01}, // J
-    {0x7F,0x08,0x14,0x22,0x41}, // K
-    {0x7F,0x40,0x40,0x40,0x40}, // L
-    {0x7F,0x02,0x0C,0x02,0x7F}, // M
-    {0x7F,0x04,0x08,0x10,0x7F}, // N
-    {0x3E,0x41,0x41,0x41,0x3E}, // O
-    {0x7F,0x09,0x09,0x09,0x06}, // P
-    {0x3E,0x41,0x51,0x21,0x5E}, // Q
-    {0x7F,0x09,0x19,0x29,0x46}, // R
-    {0x46,0x49,0x49,0x49,0x31}, // S
-    {0x01,0x01,0x7F,0x01,0x01}, // T
-    {0x3F,0x40,0x40,0x40,0x3F}, // U
-    {0x1F,0x20,0x40,0x20,0x1F}, // V
-    {0x7F,0x20,0x18,0x20,0x7F}, // W
-    {0x63,0x14,0x08,0x14,0x63}, // X
-    {0x03,0x04,0x78,0x04,0x03}, // Y
-    {0x61,0x51,0x49,0x45,0x43}, // Z
-
-    {0x3E,0x51,0x49,0x45,0x3E}, // 0
-    {0x00,0x42,0x7F,0x40,0x00}, // 1
-    {0x42,0x61,0x51,0x49,0x46}, // 2
-    {0x21,0x41,0x45,0x4B,0x31}, // 3
-    {0x18,0x14,0x12,0x7F,0x10}, // 4
-    {0x27,0x45,0x45,0x45,0x39}, // 5
-    {0x3C,0x4A,0x49,0x49,0x30}, // 6
-    {0x01,0x71,0x09,0x05,0x03}, // 7
-    {0x36,0x49,0x49,0x49,0x36}, // 8
-    {0x06,0x49,0x49,0x29,0x1E}, // 9
-
-    {0x00,0x36,0x36,0x00,0x00}, // :
-    {0x20,0x10,0x08,0x04,0x02}, // /
-    {0x00,0x60,0x60,0x00,0x00}, // .
-    {0x08,0x08,0x08,0x08,0x08}, // -
-    {0x14,0x7F,0x14,0x7F,0x14}  // #
-};
-
 // P1 (PA9) is unused; the measured row-column contacts suffice.
 // 0-based keypad pins: P5/P4/P3/P2 = rows; P8/P7/P6 = columns.
 static GPIO_TypeDef *const keypadRowPorts[KEY_ROW_COUNT] = {
@@ -158,7 +98,7 @@ static const char keypadMap[KEY_ROW_COUNT][KEY_COL_COUNT] = {
     {'1', '2', '3'},
     {'4', '5', '6'},
     {'7', '8', '9'},
-    {'R', '0', '#'} // R = REDIAL, since the font does not include '*'
+    {'R', '0', '#'} // R = REDIAL; preserve the existing keypad mapping.
 };
 
 /* USER CODE END PV */
@@ -167,17 +107,10 @@ static const char keypadMap[KEY_ROW_COUNT][KEY_COL_COUNT] = {
 void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_SPI1_Init(void);
-
+static void MX_I2C1_Init(void);
 /* USER CODE BEGIN PFP */
-static void TFT_Command(uint8_t cmd);
-static void TFT_Data(uint8_t data);
-static void TFT_Init(void);
-static void TFT_SetAddressWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1);
-static void TFT_FillColor(uint16_t color);
-static void TFT_DrawChar(uint16_t x, uint16_t y, char c, uint16_t color, uint16_t bg);
-static void TFT_DrawString(uint16_t x, uint16_t y, const char *str, uint16_t color, uint16_t bg);
-static void TFT_ShowFlashInfo(const FlashInfo *info);
-static void TFT_ShowKeypad(char key);
+static void App_ShowFlashInfo(const FlashInfo *info);
+static void App_ShowKeypad(char key);
 static void Keypad_Init(void);
 static char Keypad_Read(void);
 static char Keypad_ReadDebounced(void);
@@ -186,6 +119,7 @@ static HAL_StatusTypeDef readMemory(FlashInfo *flash, uint32_t address);
 static HAL_StatusTypeDef waitFlashReady(FlashInfo *flash, uint32_t timeout);
 static HAL_StatusTypeDef writeMemory(FlashInfo *flash, uint32_t address, uint8_t data);
 static void Flash_RunDemo(void);
+static void Display_Check(HAL_StatusTypeDef status);
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -237,7 +171,7 @@ static char Keypad_Read(void)
     return '\0';
 }
 
-// Non-blocking debouncer: returns the stable current key, or NUL if released.
+// Debounce state update; row scanning itself uses short HAL_Delay calls.
 static char Keypad_ReadDebounced(void)
 {
     static char candidate = '\0';
@@ -254,51 +188,6 @@ static char Keypad_ReadDebounced(void)
         stable = candidate;
     return stable;
 }
-
-static void TFT_Command(uint8_t cmd) {
-	SEL_TFT();
-	HAL_GPIO_WritePin(TFT_DC_GPIO_Port, TFT_DC_Pin, GPIO_PIN_RESET);
-	HAL_SPI_Transmit(&hspi1, &cmd, 1, 1000);
-	UNSEL_TFT();
-}
-
-static void TFT_Data(uint8_t data) {
-	SEL_TFT();
-	HAL_GPIO_WritePin(TFT_DC_GPIO_Port, TFT_DC_Pin, GPIO_PIN_SET);
-	HAL_SPI_Transmit(&hspi1, &data, 1, 1000);
-	UNSEL_TFT();
-}
-
-static void TFT_Init(void) {
-	HAL_GPIO_WritePin(TFT_RST_GPIO_Port, TFT_RST_Pin, GPIO_PIN_RESET);
-	HAL_Delay(20);
-	HAL_GPIO_WritePin(TFT_RST_GPIO_Port, TFT_RST_Pin, GPIO_PIN_SET);
-
-	// software reset
-	TFT_Command(0x01);
-	HAL_Delay(150);
-
-	// sleep out
-	TFT_Command(0x11);
-	HAL_Delay(120);
-
-	// 16-bit color(color representing format)
-	TFT_Command(0x3A);
-	TFT_Data(0x05);
-
-	//Memory access control
-	TFT_Command(0x36);
-	TFT_Data(0xC0); // rotate 180
-
-	// Normal display mode 螢幕進入正常顯示模式，而不是 Partial Display Mode（局部顯示模式）
-	TFT_Command(0x13);
-	HAL_Delay(10);
-
-	// Display ON
-	TFT_Command(0x29);
-	HAL_Delay(100);
-}
-
 
 /* read status register*/
 static HAL_StatusTypeDef readFlashStatus(FlashInfo* flash){
@@ -321,13 +210,11 @@ static HAL_StatusTypeDef readFlashStatus(FlashInfo* flash){
 	return commute_status;
 }
 
-
 static HAL_StatusTypeDef readMemory(FlashInfo* flash, uint32_t address){
 	if (flash == NULL || address > 0xFFFFFC)
 	    return HAL_ERROR;
 	flash->has_data = 0;
 	flash->has_address = 0;
-
 
 	uint8_t command[4] = {
 			0x03,
@@ -348,7 +235,6 @@ static HAL_StatusTypeDef readMemory(FlashInfo* flash, uint32_t address){
 	UNSEL_FLASH();
 	return status;
 }
-
 
 static HAL_StatusTypeDef waitFlashReady(FlashInfo *flash, uint32_t timeout)
 {
@@ -372,7 +258,6 @@ static HAL_StatusTypeDef waitFlashReady(FlashInfo *flash, uint32_t timeout)
 static HAL_StatusTypeDef writeMemory(FlashInfo* flash, uint32_t address, uint8_t data){
 	if (flash == NULL || address > 0xFFFFFC)
 	    return HAL_ERROR;
-
 
 	// until not busy
 	HAL_StatusTypeDef readStat;
@@ -448,41 +333,19 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_SPI1_Init();
+  MX_I2C1_Init();
   /* USER CODE BEGIN 2 */
-  TFT_Init();
-
-  Keypad_Init();
-  TFT_FillColor(TFT_BLACK);
-  TFT_ShowKeypad('\0');
-  // Flash_RunDemo(); // Optional: enable flash read/write demo instead of keypad UI.
-
-  FlashInfo flash = {0};
-
-  // read ID
-  SEL_FLASH();
-  uint8_t command = 0x9F;
-  HAL_StatusTypeDef commute_status = HAL_SPI_Transmit(&hspi1, &command, 1, 1000);
-  if (commute_status == HAL_OK)
-	  commute_status = HAL_SPI_Receive(&hspi1, flash.id, 3, 1000);
+  /* Deselect both devices on the shared SPI bus before TFT initialization. */
   UNSEL_FLASH();
-  if (commute_status == HAL_OK) flash.has_id = 1;
+  HAL_GPIO_WritePin(TFT_CS_GPIO_Port, TFT_CS_Pin, GPIO_PIN_SET);
+  Display_Check(TFT_Init(&hspi1));
 
-  readFlashStatus(&flash);
-
-
-  // read memory
-  readMemory(&flash, 0x123410);
-  TFT_ShowFlashInfo(&flash);
-  HAL_Delay(5000);
-
-  // write and read
-  writeMemory(&flash, 0x123410, 0xAB);
-  readMemory(&flash, 0x123410);
-  TFT_ShowFlashInfo(&flash);
-
-
-  HAL_Delay(5000);
-  /* USER CODE END 2 */
+  /* Existing startup Flash demo, followed by keypad mode. */
+  Flash_RunDemo();
+  Keypad_Init();
+  Display_Check(TFT_Clear());
+  App_ShowKeypad('\0');
+/* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
@@ -495,7 +358,7 @@ int main(void)
     static char lastDisplayed = '\0';
     if (key != lastDisplayed)
     {
-      TFT_ShowKeypad(key);
+      App_ShowKeypad(key);
       lastDisplayed = key;
     }
     HAL_Delay(5);
@@ -542,6 +405,40 @@ void SystemClock_Config(void)
   {
     Error_Handler();
   }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.ClockSpeed = 100000;
+  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
 }
 
 /**
@@ -661,249 +558,104 @@ static void MX_GPIO_Init(void)
 }
 
 /* USER CODE BEGIN 4 */
-static void TFT_SetAddressWindow(uint16_t x0, uint16_t y0, uint16_t x1, uint16_t y1)
+/* Application UI; all low-level TFT operations are in tft.c. */
+static void Display_Check(HAL_StatusTypeDef status)
 {
-    TFT_Command(0x2A);
-    TFT_Data(x0 >> 8);
-    TFT_Data(x0 & 0xFF);
-    TFT_Data(x1 >> 8);
-    TFT_Data(x1 & 0xFF);
-
-    TFT_Command(0x2B);
-    TFT_Data(y0 >> 8);
-    TFT_Data(y0 & 0xFF);
-    TFT_Data(y1 >> 8);
-    TFT_Data(y1 & 0xFF);
-}
-
-static void TFT_FillColor(uint16_t color)
-{
-    TFT_SetAddressWindow(0, 0, 127, 159);
-    TFT_Command(0x2C);
-
-    uint8_t pixel[2] = {
-        (uint8_t)(color >> 8),
-        (uint8_t)(color & 0xFF)
-    };
-
-    SEL_TFT();
-    HAL_GPIO_WritePin(TFT_DC_GPIO_Port, TFT_DC_Pin, GPIO_PIN_SET);
-
-    for (int i = 0; i < 128 * 160; i++)
-    {
-        HAL_SPI_Transmit(&hspi1, pixel, 2, 1000);
+    if (status != HAL_OK) {
+        Error_Handler();
     }
-
-    UNSEL_TFT();
 }
 
-
-static void TFT_DrawChar(uint16_t x, uint16_t y, char c,
-                  uint16_t color, uint16_t bg)
+static void App_ShowFlashInfo(const FlashInfo *info)
 {
-    if (x + 5 >= 128 || y + 7 >= 160)
+    if (info == NULL) {
         return;
+    }
+    TFT_SetColors(TFT_WHITE, TFT_BLACK);
+    Display_Check(TFT_Clear());
+    TFT_SetColors(TFT_CYAN, TFT_BLACK);
+    Display_Check(TFT_PrintLineAt(0, "SPI FLASH MONITOR"));
+    TFT_SetColors(TFT_GRAY, TFT_BLACK);
+    Display_Check(TFT_PrintLineAt(1, "W25Q128JV / SPI1"));
 
-    // Find character in font table
-    const uint8_t *glyph = font[0];
-
-    for (unsigned int i = 0; i < sizeof(chars) - 1; i++)
-    {
-        if (chars[i] == c)
-        {
-            glyph = font[i];
-            break;
-        }
+    TFT_SetColors(TFT_WHITE, TFT_BLACK);
+    if (info->has_id) {
+        Display_Check(TFT_PrintfAt(3, "ID:%02X %02X %02X",
+                      (unsigned)info->id[0], (unsigned)info->id[1],
+                      (unsigned)info->id[2]));
+    } else {
+        Display_Check(TFT_PrintLineAt(3, "ID:N/A"));
     }
 
-    // 6x8 pixels, RGB565 = 2 bytes per pixel
-    uint8_t buffer[6 * 8 * 2];
-
-    uint16_t index = 0;
-
-    for (uint8_t row = 0; row < 8; row++)
-    {
-        for (uint8_t col = 0; col < 6; col++)
-        {
-            uint16_t pixelColor = bg;
-
-            if (col < 5 && row < 7)
-            {
-                if (glyph[col] & (1 << row))
-                {
-                    pixelColor = color;
-                }
-            }
-
-            buffer[index++] = (uint8_t)(pixelColor >> 8);
-            buffer[index++] = (uint8_t)(pixelColor & 0xFF);
-        }
+    TFT_SetColors(TFT_GREEN, TFT_BLACK);
+    if (info->has_status) {
+        Display_Check(TFT_PrintfAt(5, "STATUS:%02X", (unsigned)info->status));
+        Display_Check(TFT_PrintfAt(6, "BUSY:%u WEL:%u",
+                      (unsigned)(info->status & 0x01U),
+                      (unsigned)((info->status >> 1) & 0x01U)));
+    } else {
+        Display_Check(TFT_PrintLineAt(5, "STATUS:N/A"));
+        Display_Check(TFT_PrintLineAt(6, "BUSY:N/A WEL:N/A"));
     }
 
-    // Set address window once for entire character
-    TFT_SetAddressWindow(x, y, x + 5, y + 7);
+    TFT_SetColors(TFT_YELLOW, TFT_BLACK);
+    if (info->has_address) {
+        Display_Check(TFT_PrintfAt(9, "ADDR:%06lX",
+                      (unsigned long)(info->address & 0xFFFFFFU)));
+    } else {
+        Display_Check(TFT_PrintLineAt(9, "ADDR:N/A"));
+    }
 
-    // Start memory write
-    TFT_Command(0x2C);
-
-    // Send all 48 pixels in one SPI transaction
-    SEL_TFT();
-
-    HAL_GPIO_WritePin(
-        TFT_DC_GPIO_Port,
-        TFT_DC_Pin,
-        GPIO_PIN_SET
-    );
-
-    HAL_SPI_Transmit(&hspi1, buffer, sizeof(buffer), 1000);
-
-    UNSEL_TFT();
-}
-
-static void TFT_DrawString(uint16_t x, uint16_t y, const char *str,
-                    uint16_t color, uint16_t bg)
-{
-    while (*str && x <= 122)
-    {
-        TFT_DrawChar(x, y, *str, color, bg);
-        x += 6;
-        str++;
+    TFT_SetColors(TFT_GRAY, TFT_BLACK);
+    Display_Check(TFT_PrintLineAt(11, "DATA:"));
+    TFT_SetColors(TFT_WHITE, TFT_BLACK);
+    if (info->has_data) {
+        Display_Check(TFT_PrintfAt(12, "%02X %02X %02X %02X",
+                      (unsigned)info->data[0], (unsigned)info->data[1],
+                      (unsigned)info->data[2], (unsigned)info->data[3]));
+    } else {
+        Display_Check(TFT_PrintLineAt(12, "N/A"));
     }
 }
 
-static void TFT_ShowFlashInfo(const FlashInfo *info)
+static void App_ShowKeypad(char key)
 {
-    if (info == NULL)
-        return;
-
-    char buf[32];
-
-    // Clear screen
-    TFT_FillColor(TFT_BLACK);
-
-    // Title
-    TFT_DrawString(4, 4, "SPI FLASH MONITOR",
-                   TFT_CYAN, TFT_BLACK);
-
-    TFT_DrawString(4, 18, "W25Q128JV / SPI1",
-                   TFT_GRAY, TFT_BLACK);
-
-    // JEDEC ID
-    if (info->has_id)
-    {
-        snprintf(buf, sizeof(buf), "ID:%02X %02X %02X",
-                 info->id[0],
-                 info->id[1],
-                 info->id[2]);
+    TFT_SetColors(TFT_CYAN, TFT_BLACK);
+    Display_Check(TFT_PrintLineAt(0, "KEYPAD TEST"));
+    TFT_SetColors(TFT_GREEN, TFT_BLACK);
+    if (key == '\0') {
+        Display_Check(TFT_PrintLineAt(4, "KEY: NONE"));
+    } else {
+        Display_Check(TFT_PrintfAt(4, "KEY: %c", key));
     }
-    else
-    {
-        snprintf(buf, sizeof(buf), "ID:N/A");
-    }
-
-    TFT_DrawString(4, 40, buf, TFT_WHITE, TFT_BLACK);
-
-    // Status Register
-    if (info->has_status)
-    {
-        snprintf(buf, sizeof(buf), "STATUS:%02X",
-                 info->status);
-    }
-    else
-    {
-        snprintf(buf, sizeof(buf), "STATUS:N/A");
-    }
-
-    TFT_DrawString(4, 56, buf, TFT_GREEN, TFT_BLACK);
-
-    // BUSY / WEL
-    if (info->has_status)
-    {
-        snprintf(buf, sizeof(buf), "BUSY:%d WEL:%d",
-                 info->status & 0x01,
-                 (info->status >> 1) & 0x01);
-    }
-    else
-    {
-        snprintf(buf, sizeof(buf), "BUSY:N/A WEL:N/A");
-    }
-
-    TFT_DrawString(4, 72, buf, TFT_GREEN, TFT_BLACK);
-
-    // Address
-    if (info->has_address)
-    {
-        snprintf(buf, sizeof(buf), "ADDR:%06lX",
-                 (unsigned long)(info->address & 0xFFFFFF));
-    }
-    else
-    {
-        snprintf(buf, sizeof(buf), "ADDR:N/A");
-    }
-
-    TFT_DrawString(4, 96, buf, TFT_YELLOW, TFT_BLACK);
-
-    // Data
-    TFT_DrawString(4, 112, "DATA:",
-                   TFT_GRAY, TFT_BLACK);
-
-    if (info->has_data)
-    {
-        snprintf(buf, sizeof(buf), "%02X %02X %02X %02X",
-                 info->data[0],
-                 info->data[1],
-                 info->data[2],
-                 info->data[3]);
-    }
-    else
-    {
-        snprintf(buf, sizeof(buf), "N/A");
-    }
-
-    TFT_DrawString(4, 124, buf, TFT_WHITE, TFT_BLACK);
-}
-
-static void TFT_ShowKeypad(char key)
-{
-    char line[20] = "KEY: NONE";
-    if (key != '\0') {
-        line[0] = 'K'; line[1] = 'E'; line[2] = 'Y'; line[3] = ':';
-        line[4] = ' '; line[5] = key; line[6] = ' '; line[7] = ' ';
-        line[8] = ' '; line[9] = '\0';
-    }
-    // Draw fixed-width text with background to erase the previous key.
-    TFT_DrawString(4, 4, "KEYPAD TEST", TFT_CYAN, TFT_BLACK);
-    TFT_DrawString(4, 40, "KEY: NONE   ", TFT_WHITE, TFT_BLACK);
-    TFT_DrawString(4, 40, line, TFT_GREEN, TFT_BLACK);
 }
 
 static void Flash_RunDemo(void)
 {
-  FlashInfo flash = {0};
+    FlashInfo flash = {0};
+    uint8_t command = 0x9F;
 
-  // read ID
-  SEL_FLASH();
-  uint8_t command = 0x9F;
-  HAL_StatusTypeDef commute_status = HAL_SPI_Transmit(&hspi1, &command, 1, 1000);
-  if (commute_status == HAL_OK)
-	  commute_status = HAL_SPI_Receive(&hspi1, flash.id, 3, 1000);
-  UNSEL_FLASH();
-  if (commute_status == HAL_OK) flash.has_id = 1;
+    SEL_FLASH();
+    HAL_StatusTypeDef status = HAL_SPI_Transmit(&hspi1, &command, 1, 1000);
+    if (status == HAL_OK) {
+        status = HAL_SPI_Receive(&hspi1, flash.id, 3, 1000);
+    }
+    UNSEL_FLASH();
+    if (status == HAL_OK) {
+        flash.has_id = 1;
+    }
 
-  readFlashStatus(&flash);
+    readFlashStatus(&flash);
+    readMemory(&flash, 0x123410);
+    App_ShowFlashInfo(&flash);
+    HAL_Delay(5000);
 
-
-  // read memory
-  readMemory(&flash, 0x123400);
-  TFT_ShowFlashInfo(&flash);
-  HAL_Delay(15000);
-
-  // write and read
-  writeMemory(&flash, 0x123400, 0xAB);
-  readMemory(&flash, 0x123400);
-  TFT_ShowFlashInfo(&flash);
+    /* Preserve existing demo: write one byte, without erasing the sector. */
+    writeMemory(&flash, 0x123410, 0xAB);
+    readMemory(&flash, 0x123410);
+    App_ShowFlashInfo(&flash);
+    HAL_Delay(5000);
 }
-
 /* USER CODE END 4 */
 
 /**

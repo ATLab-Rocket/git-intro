@@ -41,4 +41,14 @@
 
 /* PA9：目前鍵盤程式未使用 */
 
+/* ==================== MPU6050 ==================== */
+
+#define MPU6050_I2C             hi2c1
+
+#define MPU6050_SCL_GPIO_Port   GPIOB
+#define MPU6050_SCL_Pin         GPIO_PIN_6
+
+#define MPU6050_SDA_GPIO_Port   GPIOB
+#define MPU6050_SDA_Pin         GPIO_PIN_7
+
 #endif /* BOARD_PINS_H */

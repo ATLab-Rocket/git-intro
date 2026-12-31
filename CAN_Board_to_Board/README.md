@@ -2,7 +2,7 @@
 
 本專案將既有 CAN 草稿整合為兩個可獨立匯入 STM32CubeIDE 的完整工程。F407 每秒送出 HELLO，L476 驗證封包後回 ACK；兩款晶片皆提供 Normal 與內部 Silent Loopback 建置組態。
 
-**本次僅進行軟體開發與電腦端驗證，沒有連接 STM32、燒錄或硬體測試。編譯成功不代表實體 CAN 或 USB 通訊成功。** 本機 CubeIDE 為 2.2.0；找到的 CubeMX 實際為 **6.18.1**，不是要求的 6.19。6.19 的再產生驗證尚未完成。
+**目前進度摘要：** 5 組 C 軟體測試已通過，F407／L476 單板 CAN Loopback 測試已通過，CAN 模組已完成購買、焊接與實體接線（CANH／CANL 間電阻約 **60.3 Ω**）。**Normal 模式雙板實體通訊尚未通過，USB CDC 已實作但尚待實體驗收。** 本次僅進行版本管理與軟體一致性確認，暫停硬體除錯、不進行燒錄或重新接線。本機 CubeIDE 為 2.2.0；找到的 CubeMX 實際為 **6.18.1**，不是要求的 6.19。6.19 的再產生驗證尚未完成。
 
 ## 工程與資料夾
 
@@ -42,7 +42,7 @@ CAN_Board_to_Board/
 
 F407 每 1000 ms 提交一筆 HELLO；HAL 接受 TX request 後才登記待確認序號。ACK 必須符合 ID、DLC、固定內容及待確認序號，且在 **250 ms 內**收到。重複、過期、錯誤序號或無待確認狀態的 ACK 均拒絕。序號依 0…255 循環；L476 的第一個合法 HELLO 建立基準，後續缺號／重複會計錯，並重新同步，避免遺失一包後永久失步。格式合法但缺號的 HELLO 仍回 ACK，同時保留 sequence_error。
 
-Normal 模式下 L476 不自行送 HELLO。Loopback 模式下兩款 MCU 各自送 HELLO，再由相同韌體回送 ACK，驗證自己的控制器路徑。實際使用 `CAN_MODE_SILENT_LOOPBACK`，不驅動外部 CAN bus；**尚未實際執行 MCU loopback**。
+Normal 模式下 L476 不自行送 HELLO。Loopback 模式下兩款 MCU 各自送 HELLO，再由相同韌體回送 ACK，驗證自己的控制器路徑。實際使用 `CAN_MODE_SILENT_LOOPBACK`，不驅動外部 CAN bus；**F407 與 L476 單板 CAN Loopback 測試皆已通過**。Normal 模式雙板實體通訊則尚未通過。
 
 Filter bank 0 使用 32-bit ID list，只接受 0x101／0x102 的 standard DATA frame（IDE、RTR 位元為 0），送入 FIFO0；其他格式在軟體再次檢查。主迴圈每輪最多處理 8 筆 RX，避免持續流量餓死 logging 與逾時計時。
 
@@ -100,7 +100,7 @@ L476 使用同一佇列，transport 改為 `HAL_UART_Transmit_IT()`；專用 buf
 
 MCU CAN RX／TX 是邏輯訊號，不能直接接 CAN_H／CAN_L，也不能只交叉接兩塊 MCU 的 RX／TX。每端需要與 3.3 V MCU 邏輯相容的 CAN transceiver：TXD 接 PB9、RXD 接 PB8，兩個收發器的 CAN_H 相連、CAN_L 相連，並依電源與隔離設計建立共同參考地。收發器負責邏輯／差動電壓轉換；需確認 VCC、VIO、standby／enable 與模組原理圖。
 
-總線兩個物理端點各放一顆 CAN_H 與 CAN_L 之間的 **120 Ω** 終端電阻；不要每個節點都加終端。若模組已內建，先確認開關／跳線，避免重複。斷電後量測 H-L 約 60 Ω 是兩顆 120 Ω 並聯的初步檢查，仍須考慮電路其他負載。物理層設計參考 [TI SLOA101](https://www.ti.com/lit/an/sloa101b/sloa101b.pdf)。本次未指定或實測任何收發器模組。
+總線兩個物理端點各放一顆 CAN_H 與 CAN_L 之間的 **120 Ω** 終端電阻；不要每個節點都加終端。若模組已內建，先確認開關／跳線，避免重複。斷電後量測 H-L 約 60 Ω 是兩顆 120 Ω 並聯的初步檢查，仍須考慮電路其他負載。物理層設計參考 [TI SLOA101](https://www.ti.com/lit/an/sloa101b/sloa101b.pdf)。目前 CAN 模組已完成購買、焊接與實體接線，實測 CANH／CANL 間電阻約 **60.3 Ω**；Normal 模式雙板實體通訊尚未通過。
 
 ## STM32CubeIDE 匯入及建置
 
@@ -135,19 +135,21 @@ WASI 版本使用 [Node.js WASI API](https://nodejs.org/api/wasi.html)，不提�
 
 實際建置、測試輸出、ELF 大小／SHA256、工具位置及程式碼審查見 [完整開發報告](reports/DEVELOPMENT_REPORT.md) 與 [軟體驗證資料](reports/validation.json)。
 
-| 驗證項目 | 本次狀態 |
+| 驗證項目 | 目前狀態 |
 |---|---|
-| F407 Normal／Loopback Clean Build | 已通過，兩組皆 0 errors／0 warnings |
-| L476 Normal／Loopback Clean Build | 已通過，兩組皆 0 errors／0 warnings |
-| 電腦端 protocol／session／logging／transport tests | 五組 WASI C tests 全部 PASS；原生 Windows EXE 啟動遭 WinError 4551 阻擋 |
-| CDC 佇列及生命週期程式碼審查 | 已完成；mocks 不代表真實 USB 行為 |
-| SWD、CAN IRQ、內部 loopback、500 kbps 波形 | 尚未實板驗證 |
-| Normal 雙板 HELLO／ACK、電氣與終端 | 尚未實板驗證 |
-| F407 USB 枚舉、48 MHz 精度、連線／重連 | 尚未實板驗證；需確認板型、8 MHz HSE 及接線 |
+| 5 組 C 軟體測試（`protocol`／`session`／`logging`／`usb_transport`／`uart_transport`） | **已通過**（WASI / Zig 0.17.1 全部 PASS；原生 Windows EXE 啟動曾遭 WinError 4551 阻擋） |
+| 原始碼一致性檢查（`tools/audit_sources.py`） | **已通過** |
+| F407 Normal／Loopback Clean Build | 已通過（先前紀錄，兩組皆 0 errors／0 warnings） |
+| L476 Normal／Loopback Clean Build | 已通過（先前紀錄，兩組皆 0 errors／0 warnings） |
+| F407、L476 單板 CAN Loopback 測試 | **已通過** |
+| CAN 模組硬體準備 | **已完成購買、焊接與實體接線** |
+| CANH／CANL 間終端電阻量測 | **約 60.3 Ω** |
+| Normal 模式雙板實體通訊 | **尚未通過**（目前暫停硬體除錯） |
+| USB CDC 功能 | **已實作，尚待實體驗收**（CDC 佇列及生命週期已審查；mocks 不代表真實 USB 行為） |
 | L476 ST-LINK VCP 實際輸出 | 尚未實板驗證 |
 | CubeMX 6.19 再產生 | 尚未驗證；本機找到 6.18.1 |
 
-## 未來硬體接線及驗收（本週不執行）
+## 後續硬體除錯與驗收（本次暫停，不進行燒錄或重新接線）
 
 1. 核對 F407 實板型號、HSE、電源、USB DM／DP／VBUS／接地、SWD 與收發器模組，若與工程假設不同先改 `.ioc` 並重建。核對 NUCLEO revision、SB13／SB14 與 PB8／PB9 沒有衝突。
 2. 先燒錄每端 Loopback，個別觀察 heartbeat、TX complete、RX HELLO、TX ACK、ACK OK、序號 255→0。記錄至少 300 次交換及所有 error／timeout；這個步驟才是 MCU 內部 loopback 驗收。

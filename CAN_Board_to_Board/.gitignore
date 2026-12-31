@@ -21,3 +21,7 @@ mx.scratch
 *.exe
 __pycache__/
 **/.settings/language.settings.xml
+*.launch
+*.zip
+**/.settings/com.st.stm32cube.ide.mcu.sfrview.prefs
+**/.settings/stm32cubeide.project.prefs
